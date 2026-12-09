@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>플립 타이머</title>
+<meta name="claude:search" content="검은 바탕 위에서 숫자 카드가 위아래로 넘어가는 플립시계 형태의 카운트다운 타이머입니다. 10분과 5분 프리셋을 골라 시작·일시정지·초기화할 수 있고, 시간이 끝나면 화면이 붉게 깜빡이며 알림음이 울립니다. 발표·회의·강의 시간 관리용 스톱워치, 탁상 플립 시계와 비슷한 모습입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 조용하고 단단한 무대용 계기. 군더더기 없이 숫자만 크게.
+   IDEA: 70년대 탁상 플립시계 — 반으로 갈라진 검은 카드가 위에서 아래로 넘어간다.
+   PICTURE: 화면 중앙을 가득 채우는 MM:SS 플립 카드 네 장.
+   COLOUR and TYPE: 순흑 바탕, 숯빛 카드, 미색 숫자, 종료·마지막 1분에만 신호등 주황/빨강. Bebas Neue 숫자 + Noto Sans KR.
+   LAYOUT: 위 프리셋 → 가운데 시계 → 아래 진행바·조작 버튼, 세로 한 축 정렬. */
+:root{color-scheme:dark;--bg:#000;--card:#1b1b1d;--card2:#151517;--ink:#f2efe8;--dim:#8a8a90;--line:#2a2a2e;--warn:#ff9f0a;--end:#ff3b30}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;cursor:pointer}
+[hidden]{display:none!important}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.app{--ui:270px;--w:max(56px,min(20.5vw,calc((100vh - var(--ui))/1.42)));--h:calc(var(--w)*1.42);--cw:calc(var(--w)*4.57);min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(12px,2.4vh,30px);padding:max(16px,env(safe-area-inset-top)) max(3vw,14px) max(16px,env(safe-area-inset-bottom));transition:background .4s}
+@supports (height:100dvh){.app{--w:max(56px,min(20.5vw,calc((100dvh - var(--ui))/1.42)))}}
+/* 세로 화면(아이패드 세로·휴대폰): 분 위, 초 아래로 쌓아 카드를 두 배 가까이 키움 */
+@media (orientation:portrait){
+  .app{--ui:330px;--w:max(56px,min(42vw,calc((100vh - var(--ui))/2.94)));--cw:calc(var(--w)*2.07)}
+  @supports (height:100dvh){.app{--w:max(56px,min(42vw,calc((100dvh - var(--ui))/2.94)))}}
+}
+.app.done{animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{0%,100%{background:#000}50%{background:#3a0705}}
+.seg{display:flex;gap:6px;padding:6px;border:1px solid var(--line);border-radius:999px;background:#0b0b0c}
+.seg button{min-height:44px;min-width:96px;padding:0 22px;border:0;border-radius:999px;background:transparent;color:var(--dim);font-size:17px;font-weight:700;transition:background .2s,color .2s}
+.seg button[aria-pressed=true]{background:var(--ink);color:#000}
+.seg button:hover:not([aria-pressed=true]){color:var(--ink)}
+.status{margin:0;color:var(--dim);font-size:15px;letter-spacing:.02em;min-height:1.5em;text-align:center}
+.app.done .status{color:#ffb3ad;font-weight:700;font-size:18px}
+</style>
+<main class="app" id="app">
+  <div class="seg" role="group" aria-label="타이머 시간 선택">
+    <button type="button" id="p10" data-min="10" aria-pressed="true">10분</button>
+    <button type="button" id="p5" data-min="5" aria-pressed="false">5분</button>
+  </div>
+
+<style>
+.clock{--r:calc(var(--w)*.09);display:flex;align-items:center;gap:calc(var(--w)*.07)}
+@media (orientation:portrait){.clock{flex-direction:column;gap:calc(var(--w)*.1)}.clock .colon{display:none}}
+.pair{display:flex;gap:calc(var(--w)*.07)}
+.colon{display:flex;flex-direction:column;gap:calc(var(--h)*.2);padding:0 calc(var(--w)*.08)}
+.colon i{display:block;width:calc(var(--w)*.13);aspect-ratio:1;border-radius:50%;background:#3b3b40;transition:opacity .3s}
+.clock.blink .colon i{opacity:.25}
+.card{position:relative;width:var(--w);height:var(--h);perspective:calc(var(--h)*6);border-radius:var(--r);box-shadow:0 calc(var(--h)*.04) calc(var(--h)*.08) rgba(0,0,0,.8),0 0 0 1px #0a0a0a}
+.half,.flap{position:absolute;left:0;right:0;height:50%;overflow:hidden;background:var(--card)}
+.top,.ftop{top:0;border-radius:var(--r) var(--r) 0 0;background:linear-gradient(#222225,var(--card))}
+.bot,.fbot{bottom:0;border-radius:0 0 var(--r) var(--r);background:linear-gradient(var(--card2),#111113)}
+.card span{display:block;height:var(--h);line-height:var(--h);text-align:center;font:400 calc(var(--h)*.86)/var(--h) "Bebas Neue",Impact,"Arial Narrow",sans-serif;color:var(--ink);padding-top:calc(var(--h)*.04);font-variant-numeric:tabular-nums}
+.bot span,.fbot span{margin-top:calc(var(--h)/-2)}
+.card::after{content:"";position:absolute;left:0;right:0;top:50%;height:max(2px,calc(var(--h)*.012));margin-top:max(-1px,calc(var(--h)*-.006));background:#000;z-index:5}
+.card::before{content:"";position:absolute;top:calc(50% - var(--h)*.04);width:calc(var(--w)*.04);height:calc(var(--h)*.08);left:calc(var(--w)*-.02);background:#2a2a2e;border-radius:2px;z-index:6;box-shadow:calc(var(--w)*1.0) 0 0 #2a2a2e}
+.flap{display:none;backface-visibility:hidden;-webkit-backface-visibility:hidden;z-index:3}
+.ftop{transform-origin:50% 100%}
+.fbot{transform-origin:50% 0;transform:rotateX(90deg)}
+.card.go .flap{display:block}
+.card.go .ftop{animation:fa .28s ease-in forwards}
+.card.go .fbot{animation:fb .28s ease-out .28s forwards}
+@keyframes fa{from{transform:rotateX(0);filter:brightness(1)}to{transform:rotateX(-90deg);filter:brightness(.55)}}
+@keyframes fb{from{transform:rotateX(90deg);filter:brightness(1.4)}to{transform:rotateX(0);filter:brightness(1)}}
+.clock.last .card span{color:var(--warn)}
+.app.done .clock .card span{color:var(--end)}
+</style>
+  <div class="clock" id="clock" role="timer" aria-live="off" aria-label="남은 시간">
+    <div class="pair"><div class="card" id="d0"></div><div class="card" id="d1"></div></div>
+    <div class="colon" aria-hidden="true"><i></i><i></i></div>
+    <div class="pair"><div class="card" id="d2"></div><div class="card" id="d3"></div></div>
+  </div>
+
+<style>
+.bar{width:min(100%,var(--cw));height:4px;border-radius:4px;background:#161618;overflow:hidden}
+.bar b{display:block;height:100%;width:100%;background:var(--ink);transform-origin:left;transition:transform .25s linear,background .3s}
+.bar.last b{background:var(--warn)}.app.done .bar b{background:var(--end)}
+.ctrl{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+.btn{min-height:52px;min-width:120px;padding:0 24px;border-radius:14px;border:1px solid var(--line);background:#111113;font-size:17px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;transition:background .2s,border-color .2s}
+.btn:hover{border-color:#4a4a50;background:#18181b}
+.btn.main{background:var(--ink);color:#000;border-color:var(--ink);font-weight:700;min-width:150px}
+.btn.main:hover{background:#fff}
+.btn svg{width:18px;height:18px;flex:none}
+.btn.sm{min-width:52px;padding:0 14px}
+.btn[aria-pressed=false]{color:var(--dim)}
+.hint{margin:0;color:#56565c;font-size:13px;text-align:center}
+@media (hover:none){.hint{display:none}}
+.hint kbd{font:inherit;color:#8a8a90;border:1px solid #2a2a2e;border-radius:5px;padding:0 6px;margin:0 2px}
+@media(max-width:600px){.btn{min-width:0;flex:1 1 30%}.btn.main{flex-basis:100%}.hint{display:none}}
+</style>
+  <div class="bar" id="bar" aria-hidden="true"><b id="fill"></b></div>
+
+  <p class="status" id="status" aria-live="polite">10분 · 대기 중</p>
+
+  <div class="ctrl">
+    <button type="button" class="btn main" id="go">
+      <svg id="icoPlay" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12.5-7.5z"/></svg>
+      <svg id="icoPause" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>
+      <span id="goTxt">시작</span>
+    </button>
+    <button type="button" class="btn" id="reset">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4v4.5h4.5"/></svg>
+      초기화
+    </button>
+    <button type="button" class="btn sm" id="snd" aria-pressed="true" aria-label="종료 알림음" title="종료 알림음">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path id="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path id="mute" d="M16 9.5l5 5M21 9.5l-5 5" hidden/></svg>
+    </button>
+    <button type="button" class="btn sm" id="fs" aria-label="전체 화면" title="전체 화면">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+  </div>
+
+  <p class="hint"><kbd>Space</kbd> 시작/일시정지 &nbsp; <kbd>R</kbd> 초기화 &nbsp; <kbd>1</kbd> 10분 &nbsp; <kbd>2</kbd> 5분 &nbsp; <kbd>F</kbd> 전체 화면</p>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const app = $('app'), clock = $('clock'), bar = $('bar'), fill = $('fill'), statusEl = $('status');
+const cards = ['d0','d1','d2','d3'].map($);
+const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+
+/* 카드 구조 만들기 */
+for (const c of cards){
+  c.innerHTML = '<div class="half top"><span>0</span></div><div class="half bot"><span>0</span></div><div class="flap ftop"><span>0</span></div><div class="flap fbot"><span>0</span></div>';
+  c.dataset.v = '0';
+  const fb = c.querySelector('.fbot');
+  fb.addEventListener('animationend', () => {
+    c.querySelector('.bot span').textContent = c.dataset.v;
+    c.classList.remove('go');
+  });
+}
+function setDigit(c, v, animate){
+  const old = c.dataset.v;
+  if (old === v) return;
+  const q = s => c.querySelector(s + ' span');
+  c.dataset.v = v;
+  if (!animate){
+    q('.top').textContent = q('.bot').textContent = q('.ftop').textContent = q('.fbot').textContent = v;
+    c.classList.remove('go'); return;
+  }
+  q('.top').textContent = v;
+  q('.bot').textContent = old;
+  q('.ftop').textContent = old;
+  q('.fbot').textContent = v;
+  c.classList.remove('go'); void c.offsetWidth; c.classList.add('go');
+}
+
+/* 상태 */
+let minutes = store.get('flip-min') === '5' ? 5 : 10;
+let total = minutes * 60000;
+let left = total;          // 남은 ms (멈춤 상태 기준)
+let endAt = 0;             // 진행 중일 때 종료 시각
+let running = false, done = false, timer = 0;
+let soundOn = store.get('flip-sound') !== 'off';
+let actx = null, wake = null;
+function keepAwake(on){
+  try{
+    if (on && !wake && navigator.wakeLock) navigator.wakeLock.request('screen').then(l => { wake = l; l.addEventListener('release', () => { wake = null; }); }).catch(() => {});
+    if (!on && wake){ wake.release().catch(() => {}); wake = null; }
+  }catch(e){}
+}
+
+function secsLeft(){ return Math.max(0, Math.ceil((running ? endAt - Date.now() : left) / 1000)); }
+
+function render(animate){
+  const s = secsLeft();
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  const str = mm + ss;
+  cards.forEach((c, i) => setDigit(c, str[i], animate));
+  clock.setAttribute('aria-label', '남은 시간 ' + Math.floor(s/60) + '분 ' + (s%60) + '초');
+  const ms = running ? Math.max(0, endAt - Date.now()) : left;
+  fill.style.transform = 'scaleX(' + (ms / total) + ')';
+  const last = s > 0 && s <= 60;
+  clock.classList.toggle('last', last);
+  bar.classList.toggle('last', last);
+  document.title = done ? '종료 · 플립 타이머' : (running ? mm + ':' + ss + ' · 플립 타이머' : '플립 타이머');
+}
+
+function setStatus(){
+  let t;
+  if (done) t = '시간 종료';
+  else if (running) t = minutes + '분 · 진행 중';
+  else if (left < total) t = minutes + '분 · 일시정지';
+  else t = minutes + '분 · 대기 중';
+  statusEl.textContent = t;
+  $('goTxt').textContent = running ? '일시정지' : (left < total && !done ? '계속' : '시작');
+  $('icoPlay').toggleAttribute('hidden', running); $('icoPause').toggleAttribute('hidden', !running);
+  app.classList.toggle('done', done);
+}
+
+function tick(){
+  const s = secsLeft();
+  clock.classList.toggle('blink', running && (Date.now() % 1000) > 500);
+  render(true);
+  if (running && s === 0) finish();
+}
+
+function start(){
+  if (done) reset();
+  if (running) return;
+  ensureAudio(); keepAwake(true);
+  running = true; endAt = Date.now() + left;
+  clearInterval(timer); timer = setInterval(tick, 100);
+  setStatus(); render(true);
+}
+function pause(){
+  if (!running) return;
+  left = Math.max(0, endAt - Date.now());
+  running = false; clearInterval(timer); clock.classList.remove('blink'); keepAwake(false);
+  setStatus(); render(true);
+}
+function finish(){
+  running = false; done = true; left = 0;
+  clearInterval(timer); clock.classList.remove('blink');
+  setStatus(); render(true); chime();
+}
+function reset(){
+  running = false; done = false; clearInterval(timer); clock.classList.remove('blink'); keepAwake(false);
+  left = total; setStatus(); render(true);
+}
+function choose(m){
+  minutes = m; total = m * 60000; store.set('flip-min', String(m));
+  $('p10').setAttribute('aria-pressed', m === 10);
+  $('p5').setAttribute('aria-pressed', m === 5);
+  reset();
+}
+
+/* 알림음 (Web Audio) */
+function ensureAudio(){
+  try{
+    if (!actx){ const A = window.AudioContext || window.webkitAudioContext; if (A) actx = new A(); }
+    if (actx && actx.state === 'suspended') actx.resume();
+  }catch(e){ actx = null; }
+}
+function chime(){
+  if (!soundOn || !actx) return;
+  try{
+    const t0 = actx.currentTime;
+    [0, .45, .9].forEach((d, k) => {
+      [880, 1320].forEach((f, j) => {
+        const o = actx.createOscillator(), g = actx.createGain();
+        o.type = 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t0 + d);
+        g.gain.exponentialRampToValueAtTime(j ? 0.08 : 0.22, t0 + d + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.38);
+        o.connect(g).connect(actx.destination);
+        o.start(t0 + d); o.stop(t0 + d + 0.4);
+      });
+    });
+  }catch(e){}
+}
+function paintSound(){
+  $('snd').setAttribute('aria-pressed', soundOn);
+  $('wave').toggleAttribute('hidden', !soundOn);
+  $('mute').toggleAttribute('hidden', soundOn);
+}
+
+/* 전체 화면 */
+function toggleFs(){
+  try{
+    if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+    else (document.documentElement.requestFullscreen?.() || Promise.reject()).catch(()=>{});
+  }catch(e){}
+}
+if (!document.fullscreenEnabled) $('fs').hidden = true;
+
+/* 이벤트 */
+$('go').addEventListener('click', () => running ? pause() : start());
+$('reset').addEventListener('click', reset);
+$('p10').addEventListener('click', () => choose(10));
+$('p5').addEventListener('click', () => choose(5));
+$('snd').addEventListener('click', () => { soundOn = !soundOn; store.set('flip-sound', soundOn ? 'on' : 'off'); paintSound(); if (soundOn){ ensureAudio(); } });
+$('fs').addEventListener('click', toggleFs);
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === ' ' || k === 'enter'){ if (e.target.tagName === 'BUTTON' && k === 'enter') return; e.preventDefault(); running ? pause() : start(); }
+  else if (k === 'r') reset();
+  else if (k === '1') choose(10);
+  else if (k === '2') choose(5);
+  else if (k === 'f') toggleFs();
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && running){ tick(); keepAwake(true); } });
+
+/* 초기 표시 */
+$('p10').setAttribute('aria-pressed', minutes === 10);
+$('p5').setAttribute('aria-pressed', minutes === 5);
+paintSound(); setStatus(); render(false);
+}
+</script>
+</body>
+</html>
